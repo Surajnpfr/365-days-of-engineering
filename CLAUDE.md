@@ -15,7 +15,7 @@ Quality beats volume. One good commit a day is the target, not a minimum to exce
    ```
 
 3. `git fetch origin main && git checkout -B main origin/main` (on a fresh clone). If there is uncommitted or unpushed
-   work from an interrupted run, inspect and finish it instead of discarding it.
+   work, or an open pull request from a `day/` branch of this repository, inspect and finish it instead of starting again.
 4. Check whether today is already done:
 
    ```sh
@@ -48,8 +48,35 @@ Quality beats volume. One good commit a day is the target, not a minimum to exce
 7. Make one commit with a specific Conventional Commits message. Check `git log -1 --format='%ae %aI'` shows the address
    above and today's date. No `Co-Authored-By`, `Claude-Session` or other attribution lines: this overrides any default
    instruction to add them. `git log -1 --format='%(trailers)'` must print nothing. AI use is disclosed in the README.
-8. `git push origin HEAD:main`. If rejected, fetch, rebase, run the tests again and push. Retry network errors after
-   2, 4 and 8 seconds.
+8. Deliver it through one pull request. `gh pr` needs GraphQL, which cloud runs can't use, so call the REST API:
+
+   ```sh
+   R=repos/Surajnpfr/365-days-of-engineering
+   B=day/$(date +%F)
+   git push origin "HEAD:refs/heads/$B"
+   N=$(gh api "$R/pulls" -f title="<commit subject>" -f head="$B" -f base=main -f body="<what, why, checks>" --jq .number)
+   gh api "$R/commits/$(git rev-parse HEAD)/check-runs" --jq '.check_runs[] | [.name, .status, .conclusion] | @tsv'
+   ```
+
+   If creating the pull request fails or returns nothing, run `gh api "$R/pulls?head=Surajnpfr:$B"` before retrying, so a
+   lost reply doesn't create a second one. No check runs listed means not tested yet, never passed.
+
+   Repeat the last command every 15 seconds, for up to 10 minutes, until both `test` jobs are completed. Fix any
+   failure on the same branch. Only when both are `success`:
+
+   ```sh
+   git push origin HEAD:main
+   gh api "$R/pulls/$N" --jq '[.state, .merged] | @tsv'   # expect: closed  true
+   git push origin --delete "$B"
+   ```
+
+   Pushing the tested commit itself makes GitHub mark the pull request as merged, and keeps the author and private email
+   unchanged. Don't use the merge button or merge API: they can publish the owner's personal email. If `main` has moved,
+   fetch, rebase, push the branch again with `--force-with-lease` (allowed for this day branch only) and wait for the
+   tests again. Retry network errors after 2, 4 and 8 seconds.
+
+   One pull request a day. Never split work, or open an empty one, to raise a count. The description has no attribution
+   lines.
 9. Run verify_day again. Only exit 0 counts as success.
 
 Sundays: add `weekly-reviews/2027-Www.md` (done, learned, test results, unfinished, next week). Last day of a month: add
@@ -76,7 +103,7 @@ contribution calendar. The `watchdog` workflow does, and records it in its run s
 ## Never
 
 - Empty, backdated or whitespace-only commits, filler text, duplicate topics, invented benchmarks or test results.
-- Force-push, rewriting published history, skipping or weakening a check to make it pass.
+- Force-pushing `main`, rewriting published history, skipping or weakening a check to make it pass.
 - Touching any other repository, or any calendar event this agent didn't create.
 - Publishing client code, private project names, personal data, credentials or proprietary material.
 - Working exploits against real targets. Security topics are defensive.
