@@ -1,0 +1,28 @@
+# Independent of the agent: fails, so GitHub alerts the owner, if the day has no verified commit.
+name: watchdog
+on:
+  schedule:
+    - cron: "3 17 * * *" # 22:48 in Kathmandu, after the last scheduled attempt
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository_owner == 'Surajnpfr'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the remote branch and the contribution calendar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub can start scheduled jobs late, so look back six hours to stay on the right day.
+          day=$(TZ=Asia/Kathmandu date -d '6 hours ago' +%F)
+          case "$day" in 2027-*) ;; *) echo "Outside 2027, nothing to check."; exit 0 ;; esac
+          code=0
+          python3 automation/verify_day/verify_day.py --date "$day" --login Surajnpfr \
+            --author-email 209743450+Surajnpfr@users.noreply.github.com > result.json || code=$?
+          { echo '```json'; cat result.json; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$code"
