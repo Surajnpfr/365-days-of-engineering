@@ -30,6 +30,20 @@ On a Python 3.10.22 library folder (1,875 files, 28,890,103 bytes) it read 888,1
 with `shasum -a 256` gave the same 36 duplicate groups. Savings depend on the data: a folder full of large, real
 duplicates must still be read in full.
 
+## Benchmark
+
+`python3 benchmark.py` builds its own files from a fixed seed, runs both methods, and stops if their results differ.
+Measured on Python 3.10.22, macOS arm64, median of 5, with files already cached:
+
+| Scenario | Full hash read | dupefind read | Share | Full hash time | dupefind time |
+| --- | --- | --- | --- | --- | --- |
+| varied sizes, few copies | 96.8 MiB | 18.0 MiB | 18.6% | 42 ms | 9 ms |
+| same size, few copies | 100.0 MiB | 33.8 MiB | 33.8% | 41 ms | 18 ms |
+| same size, mostly copies | 100.0 MiB | 105.8 MiB | 105.8% | 41 ms | 47 ms |
+
+The last row is the worst case. When nearly everything is a copy, no file can be ruled out early, so the 16 KiB check is
+extra work and hashing everything is slightly faster. Bytes read depend only on the seed; times will differ elsewhere.
+
 ## Details that are easy to get wrong
 
 - **Hard links are one copy.** Two names for the same inode use the space once, so deleting one frees nothing. Files are

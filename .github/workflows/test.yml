@@ -17,4 +17,5 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests
+      - run: python devtools/dupefind/benchmark.py --rounds 1 # fails if the two methods disagree
       - run: pipx run ruff check .
