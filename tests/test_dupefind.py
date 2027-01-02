@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "devtools" / "dupefind"))
 import dupefind
@@ -98,6 +99,51 @@ class DupefindTest(unittest.TestCase):
         self.write("b", b"data")
         code, out, _ = self.run_cli(str(self.root), "--json")
         self.assertEqual((code, json.loads(out)["reclaimable"]), (1, 4))
+
+    def scan_while(self, change, after_reads):
+        """Scan, running `change` once `after_reads` files have been hashed."""
+        real, calls = dupefind._digest, 0
+
+        def digest(*args):
+            nonlocal calls
+            if calls == after_reads:
+                change()
+            calls += 1
+            return real(*args)
+
+        with mock.patch.object(dupefind, "_digest", digest):
+            return dupefind.find_duplicates([self.root])
+
+    def test_file_edited_before_it_is_read(self):
+        a, b, c = (self.write(name, b"data") for name in "abc")
+        report = self.scan_while(lambda: Path(c).write_bytes(b"DATA"), after_reads=2)
+        self.assertEqual([g.files for g in report.groups], [[a, b]])
+        self.assertEqual(len(report.errors), 1)
+        self.assertIn("changed during the scan", report.errors[0])
+
+    def test_file_edited_after_it_was_read(self):
+        a, b, c = (self.write(name, b"data") for name in "abc")
+        report = self.scan_while(lambda: Path(a).write_bytes(b"DATA"), after_reads=2)
+        self.assertEqual([g.files for g in report.groups], [[b, c]])
+        self.assertIn("changed during the scan", report.errors[0])
+
+    def test_edit_that_restores_the_modified_time_is_still_caught(self):
+        a, _ = self.write("a", b"data"), self.write("b", b"data")
+        before = os.stat(a)
+
+        def edit():
+            Path(a).write_bytes(b"DATA")
+            os.utime(a, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        report = self.scan_while(edit, after_reads=1)
+        self.assertEqual(report.groups, [])
+        self.assertEqual(len(report.errors), 1)
+
+    def test_file_deleted_after_it_was_read(self):
+        a, _ = self.write("a", b"data"), self.write("b", b"data")
+        report = self.scan_while(lambda: os.unlink(a), after_reads=1)
+        self.assertEqual(report.groups, [])
+        self.assertEqual(len(report.errors), 1)
 
     def test_missing_path_is_an_error(self):
         code, _, err = self.run_cli(str(self.root / "nope"))

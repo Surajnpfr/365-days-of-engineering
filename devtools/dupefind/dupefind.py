@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Find files with identical content. Reads only; never deletes or changes anything.
 
-Exit codes: 0 no duplicates, 1 duplicates found, 2 some paths could not be read.
+Exit codes: 0 no duplicates, 1 duplicates found, 2 some files could not be read or changed during the scan.
 """
 from __future__ import annotations
 
@@ -42,6 +42,11 @@ class Report:
     errors: list[str] = field(default_factory=list)
 
 
+def _fingerprint(info: os.stat_result) -> tuple[int, int, int, int]:
+    # Programs can set mtime back after an edit, but the system always updates ctime.
+    return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 def _paths(root: Path, skip: set[str], on_error) -> Iterator[str]:
     if root.is_file():
         yield str(root)
@@ -70,7 +75,14 @@ def _walk(roots: Iterable[Path], skip: set[str], report: Report) -> Iterator[tup
                 yield path, info
 
 
-def _digest(path: str, limit: int | None, report: Report) -> str | None:
+def _unchanged(path: str, before: os.stat_result, now: os.stat_result, report: Report) -> bool:
+    if _fingerprint(before) == _fingerprint(now):
+        return True
+    report.errors.append(f"{path}: changed during the scan, left out of the results")
+    return False
+
+
+def _digest(path: str, before: os.stat_result, limit: int | None, report: Report) -> str | None:
     """SHA-256 of the first `limit` bytes, or of the whole file when limit is None."""
     sha = hashlib.sha256()
     try:
@@ -83,19 +95,31 @@ def _digest(path: str, limit: int | None, report: Report) -> str | None:
                 report.bytes_read += len(chunk)
                 if limit is not None:
                     limit -= len(chunk)
+            if not _unchanged(path, before, os.fstat(handle.fileno()), report):
+                return None
     except OSError as err:
         report.errors.append(f"{path}: {err.strerror}")
         return None
     return sha.hexdigest()
 
 
-def _split(paths: list[str], limit: int | None, report: Report) -> dict[str, list[str]]:
+def _split(
+    paths: list[str], stats: dict[str, os.stat_result], limit: int | None, report: Report
+) -> dict[str, list[str]]:
     buckets: dict[str, list[str]] = defaultdict(list)
     for path in paths:
-        digest = _digest(path, limit, report)
+        digest = _digest(path, stats[path], limit, report)
         if digest is not None:
             buckets[digest].append(path)
     return {digest: same for digest, same in buckets.items() if len(same) > 1}
+
+
+def _still_valid(path: str, before: os.stat_result, report: Report) -> bool:
+    try:
+        return _unchanged(path, before, os.lstat(path), report)
+    except OSError as err:
+        report.errors.append(f"{path}: {err.strerror}")
+        return False
 
 
 def find_duplicates(roots: Iterable[Path], min_size: int = 1, skip: Iterable[str] = (".git",)) -> Report:
@@ -103,6 +127,7 @@ def find_duplicates(roots: Iterable[Path], min_size: int = 1, skip: Iterable[str
     report = Report()
     by_size: dict[int, list[str]] = defaultdict(list)
     seen: set[tuple[int, int]] = set()
+    stats: dict[str, os.stat_result] = {}
 
     for path, info in _walk(roots, set(skip), report):
         # Hard links and overlapping roots lead to one copy on disk, so count it once.
@@ -114,14 +139,20 @@ def find_duplicates(roots: Iterable[Path], min_size: int = 1, skip: Iterable[str
         report.bytes_seen += info.st_size
         if info.st_size >= min_size:
             by_size[info.st_size].append(path)
+            stats[path] = info
 
     for size, paths in by_size.items():
         if len(paths) < 2:
             continue
-        for head, same_head in _split(paths, HEAD_BYTES, report).items():
+        for head, same_head in _split(paths, stats, HEAD_BYTES, report).items():
             # A file no longer than the head has already been hashed in full.
-            full = {head: same_head} if size <= HEAD_BYTES else _split(same_head, None, report)
+            full = {head: same_head} if size <= HEAD_BYTES else _split(same_head, stats, None, report)
             report.groups.extend(Group(size, digest, sorted(files)) for digest, files in full.items())
+
+    # A file hashed early can change while later ones are read, so check every result once more.
+    for group in report.groups:
+        group.files = [path for path in group.files if _still_valid(path, stats[path], report)]
+    report.groups = [group for group in report.groups if len(group.files) > 1]
 
     report.groups.sort(key=lambda g: (-g.reclaimable, g.files))
     return report

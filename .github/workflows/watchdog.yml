@@ -2,7 +2,9 @@
 name: watchdog
 on:
   schedule:
-    - cron: "3 17 * * *" # 22:48 in Kathmandu, after the last scheduled attempt
+    # 19:18 in Kathmandu. GitHub can start this hours late (5.5 on its first night), so it is set early enough to be
+    # useful before midnight. The 22:00 attempt may still follow an alert.
+    - cron: "33 13 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,8 +20,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # GitHub can start scheduled jobs late, so look back six hours to stay on the right day.
-          day=$(TZ=Asia/Kathmandu date -d '6 hours ago' +%F)
+          # Looking back 19 hours from a 19:18 start gives the intended day even if the job starts a day late.
+          back='19 hours ago'; [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && back=now
+          day=$(TZ=Asia/Kathmandu date -d "$back" +%F)
           case "$day" in 2027-*) ;; *) echo "Outside 2027, nothing to check."; exit 0 ;; esac
           code=0
           python3 automation/verify_day/verify_day.py --date "$day" --login Surajnpfr \

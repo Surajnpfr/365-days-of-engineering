@@ -12,7 +12,7 @@ python3 dupefind.py ~/Downloads --json | jq '.groups[0].files'
 | --- | --- |
 | 0 | No duplicates |
 | 1 | Duplicates found |
-| 2 | Some paths could not be read, so the result may be incomplete |
+| 2 | Some files could not be read, or changed during the scan, so the result may be incomplete |
 
 ## How it avoids reading everything
 
@@ -51,8 +51,13 @@ extra work and hashing everything is slightly faster. Bytes read depend only on 
 - **Symlinks are ignored,** so a link never looks like a copy and link loops can't trap the scan.
 - **Empty files are ignored by default.** They are all identical and free no space. Use `--min-size 0` to list them.
 
+- **Files that change mid-scan are left out** and named on stderr. Each file's inode, size, mtime and ctime are compared
+  with the first listing after it is read, and again at the end. ctime matters because a program can edit a file and then
+  set mtime back. It also changes on a `chmod` or a new hard link, so those files are left out too: a missed duplicate is
+  safer than a wrong one.
+
 ## Limits
 
-- A file that changes during the scan can be reported wrongly. Compare again before deleting anything.
+- The result describes the moment the scan ended. A file can still change after that, so compare again before deleting.
 - "Reclaimable" adds up file lengths. Sparse files, compression and copy-on-write clones (APFS, Btrfs) can already share
   blocks, so the real saving may be smaller.

@@ -19,7 +19,6 @@ Themes guide the work; finishing something useful comes before matching the them
 
 ## Open work
 
-- [ ] dupefind: detect files that change during a scan and report them instead of comparing stale hashes
 - [ ] A retry helper with backoff and jitter, plus notes on when retrying makes an outage worse
 - [ ] A secret scanner for staged changes, with a measured false-positive rate
 - [ ] An LRU/TTL cache built from scratch, with property-style tests
@@ -29,3 +28,4 @@ Themes guide the work; finishing something useful comes before matching the them
 - [x] dupefind: size, then head, then full-content comparison (1 January)
 - [x] verify_day: remote check, streak and calendar kept separate (1 January)
 - [x] dupefind: benchmark that builds its own data, including the case where dupefind loses (1 January)
+- [x] dupefind: leave out and report files that change during a scan (2 January)
